@@ -35,6 +35,7 @@ const AddProduct = () => {
     price: "",
     salePrice: "",
     bv: "",
+    bvPercent: "",
     stock: "",
     lowStockAlert: 5,
     category: "",
@@ -52,7 +53,9 @@ const AddProduct = () => {
         name: "",
         price: "",
         salePrice: "",
+        discountPercent: "",
         bv: "",
+        bvPercent: "",
         stock: "",
       },
     ],
@@ -135,6 +138,21 @@ const AddProduct = () => {
       return;
     }
 
+    for (const [idx, variant] of formData.variants.entries()) {
+      if (variant.discountPercent === "" || variant.discountPercent === null || variant.discountPercent === undefined) {
+        toast.error(`Please enter a Discount % for variant ${idx + 1}${variant.name ? ` (${variant.name})` : ""}`);
+        return;
+      }
+      if (variant.bvPercent === "" || variant.bvPercent === null || variant.bvPercent === undefined) {
+        toast.error(`Please enter a BV % for variant ${idx + 1}${variant.name ? ` (${variant.name})` : ""}`);
+        return;
+      }
+    }
+    if (formData.bvPercent === "" || formData.bvPercent === null || formData.bvPercent === undefined) {
+      toast.error("Please enter the Business Volume % under General Info");
+      return;
+    }
+
     setIsSaving(true);
     try {
       const data = new FormData();
@@ -147,12 +165,16 @@ const AddProduct = () => {
       data.append("weight", formData.weight);
       data.append("status", formData.status);
 
-      // Map top-level price/stock from first variant for indexing/listing
+      // Map top-level price/stock from first variant for indexing/listing.
+      // salePrice/bv are derived server-side from discountPercent/bvPercent —
+      // mirror the first variant's discount so the root listing price matches.
       data.append("price", effectivePrice);
-      data.append("salePrice", firstVariant.salePrice || 0);
+      if (firstVariant.discountPercent !== "" && firstVariant.discountPercent !== null && firstVariant.discountPercent !== undefined) {
+        data.append("discountPercent", Number(firstVariant.discountPercent));
+      }
       data.append("stock", effectiveStock);
-      if (formData.bv !== "" && formData.bv !== null && formData.bv !== undefined) {
-        data.append("bv", Number(formData.bv));
+      if (formData.bvPercent !== "" && formData.bvPercent !== null && formData.bvPercent !== undefined) {
+        data.append("bvPercent", Number(formData.bvPercent));
       }
 
       // Category IDs
@@ -345,17 +367,34 @@ const AddProduct = () => {
                 </div>
                 <div className="space-y-1.5 flex flex-col">
                   <label className="text-[10px] sm:text-xs font-bold text-emerald-600 uppercase tracking-widest ml-1">
-                    Business Volume (BV)
+                    Business Volume %
                   </label>
                   <input
                     type="number"
-                    value={formData.bv}
+                    min="0"
+                    max="100"
+                    value={formData.bvPercent}
                     onChange={(e) =>
-                      setFormData({ ...formData, bv: e.target.value })
+                      setFormData({ ...formData, bvPercent: e.target.value })
                     }
                     className="w-full px-4 py-2.5 bg-emerald-50/60 border border-emerald-100 rounded-md text-sm font-semibold outline-none ring-emerald-500/10 focus:ring-2 transition-all"
-                    placeholder="Optional (Auto 50% of price)"
+                    placeholder="e.g. 50"
                   />
+                  <p className="text-[9px] font-bold text-slate-400 ml-1">
+                    {(() => {
+                      const firstVariant = formData.variants[0] || {};
+                      const price = Number(
+                        (firstVariant.price !== undefined && firstVariant.price !== null && firstVariant.price !== "")
+                          ? firstVariant.price
+                          : formData.price || 0,
+                      );
+                      const disc = Number(firstVariant.discountPercent || 0);
+                      const effectiveSalePrice = price - (price * disc) / 100;
+                      return formData.bvPercent !== "" && !isNaN(Number(formData.bvPercent))
+                        ? `→ BV ${((effectiveSalePrice * Number(formData.bvPercent)) / 100).toFixed(2)}`
+                        : "BV is calculated from the final sale price × this %";
+                    })()}
+                  </p>
                 </div>
               </div>
             </div>
@@ -383,6 +422,9 @@ const AddProduct = () => {
                           name: "",
                           price: "",
                           salePrice: "",
+                          discountPercent: "",
+                          bv: "",
+                          bvPercent: "",
                           stock: "",
                         },
                       ],
@@ -440,35 +482,54 @@ const AddProduct = () => {
                     </div>
                     <div className="col-span-6 md:col-span-2 space-y-1">
                       <label className="text-[8px] font-bold text-brand-500 uppercase tracking-widest ml-1">
-                        Sale
+                        Discount %
                       </label>
                       <input
                         type="number"
-                        value={variant.salePrice}
+                        min="0"
+                        max="100"
+                        value={variant.discountPercent ?? ""}
                         onChange={(e) => {
                           const newVariants = [...formData.variants];
-                          newVariants[index].salePrice = e.target.value;
+                          newVariants[index].discountPercent = e.target.value;
                           setFormData({ ...formData, variants: newVariants });
                         }}
-                        placeholder="450"
+                        placeholder="e.g. 10"
                         className="w-full px-3 py-2 bg-brand-50 ring-1 ring-brand-100 border-none rounded-xl text-xs font-bold text-brand-700 outline-none focus:ring-2 focus:ring-brand-200"
                       />
+                      <p className="text-[8px] font-bold text-slate-400 ml-1">
+                        {variant.discountPercent !== "" && variant.discountPercent !== undefined && !isNaN(Number(variant.discountPercent)) && variant.price !== ""
+                          ? `→ ₹${(Number(variant.price || 0) - (Number(variant.price || 0) * Number(variant.discountPercent)) / 100).toFixed(2)}`
+                          : ""}
+                      </p>
                     </div>
                     <div className="col-span-6 md:col-span-2 space-y-1">
                       <label className="text-[8px] font-bold text-emerald-600 uppercase tracking-widest ml-1">
-                        BV
+                        BV %
                       </label>
                       <input
                         type="number"
-                        value={variant.bv || ""}
+                        min="0"
+                        max="100"
+                        value={variant.bvPercent ?? ""}
                         onChange={(e) => {
                           const newVariants = [...formData.variants];
-                          newVariants[index].bv = e.target.value;
+                          newVariants[index].bvPercent = e.target.value;
                           setFormData({ ...formData, variants: newVariants });
                         }}
-                        placeholder="Auto 50%"
+                        placeholder="e.g. 50"
                         className="w-full px-3 py-2 bg-emerald-50/60 ring-1 ring-emerald-100 border-none rounded-xl text-xs font-bold text-emerald-700 outline-none focus:ring-2 focus:ring-emerald-200"
                       />
+                      <p className="text-[8px] font-bold text-slate-400 ml-1">
+                        {(() => {
+                          const vPrice = Number(variant.price || 0);
+                          const disc = Number(variant.discountPercent || 0);
+                          const effectiveSalePrice = vPrice - (vPrice * disc) / 100;
+                          return variant.bvPercent !== "" && variant.bvPercent !== undefined && !isNaN(Number(variant.bvPercent))
+                            ? `→ BV ${((effectiveSalePrice * Number(variant.bvPercent)) / 100).toFixed(2)}`
+                            : "";
+                        })()}
+                      </p>
                     </div>
                     <div className="col-span-6 md:col-span-2 space-y-1">
                       <label className="text-xs font-bold text-slate-600 uppercase tracking-widest ml-1">

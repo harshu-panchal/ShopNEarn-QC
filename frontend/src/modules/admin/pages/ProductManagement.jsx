@@ -197,9 +197,15 @@ const ProductManagement = () => {
             data.append('sku', formData.sku);
             data.append('description', formData.description);
             data.append('price', Number(effectivePrice));
-            data.append('salePrice', Number(formData.salePrice) || 0);
-            if (formData.bv !== '' && formData.bv !== null && formData.bv !== undefined) {
-                data.append('bv', Number(formData.bv));
+            // salePrice/bv are never sent directly anymore — they're derived
+            // server-side from discountPercent/bvPercent. Omitting the percent
+            // field entirely (rather than sending 0) tells the backend to leave
+            // an existing product's legacy flat salePrice/bv untouched.
+            if (formData.discountPercent !== '' && formData.discountPercent !== null && formData.discountPercent !== undefined) {
+                data.append('discountPercent', Number(formData.discountPercent));
+            }
+            if (formData.bvPercent !== '' && formData.bvPercent !== null && formData.bvPercent !== undefined) {
+                data.append('bvPercent', Number(formData.bvPercent));
             }
             data.append('stock', Number(effectiveStock));
             data.append('lowStockAlert', Number(formData.lowStockAlert) || 5);
@@ -383,7 +389,9 @@ const ProductManagement = () => {
                 description: item.description || '',
                 price: initialPrice,
                 salePrice: item.salePrice || item.discountPrice || '',
+                discountPercent: item.discountPercent !== undefined && item.discountPercent !== null ? item.discountPercent : '',
                 bv: item.bv !== undefined && item.bv !== null ? item.bv : '',
+                bvPercent: item.bvPercent !== undefined && item.bvPercent !== null ? item.bvPercent : '',
                 stock: initialStock,
                 lowStockAlert: item.lowStockAlert || 5,
                 unit: item.unit || 'packet',
@@ -399,13 +407,21 @@ const ProductManagement = () => {
                 mainImageFile: null,
                 galleryImages: item.galleryImages || item.images || [],
                 galleryFiles: [],
-                variants: (item.variants && item.variants.length > 0) ? item.variants.map(v => ({ ...v, id: v._id || Date.now(), bv: v.bv !== undefined && v.bv !== null ? v.bv : '' })) : [
+                variants: (item.variants && item.variants.length > 0) ? item.variants.map(v => ({
+                    ...v,
+                    id: v._id || Date.now(),
+                    bv: v.bv !== undefined && v.bv !== null ? v.bv : '',
+                    discountPercent: v.discountPercent !== undefined && v.discountPercent !== null ? v.discountPercent : '',
+                    bvPercent: v.bvPercent !== undefined && v.bvPercent !== null ? v.bvPercent : '',
+                })) : [
                     {
                         id: Date.now(),
                         name: 'Default',
                         price: initialPrice || '',
                         salePrice: item.salePrice || item.discountPrice || '',
+                        discountPercent: item.discountPercent !== undefined && item.discountPercent !== null ? item.discountPercent : '',
                         bv: item.bv !== undefined && item.bv !== null ? item.bv : '',
+                        bvPercent: item.bvPercent !== undefined && item.bvPercent !== null ? item.bvPercent : '',
                         stock: initialStock || '',
                         sku: item.sku || ''
                     }
@@ -415,12 +431,12 @@ const ProductManagement = () => {
         } else {
             setFormData({
                 name: '', slug: '', sku: '', description: '', price: '',
-                salePrice: '', bv: '', stock: '', lowStockAlert: 5, unit: 'packet',
+                salePrice: '', discountPercent: '', bv: '', bvPercent: '', stock: '', lowStockAlert: 5, unit: 'packet',
                 header: '', categoryId: '', subcategoryId: '', status: 'active',
                 isFeatured: false, tags: '', weight: '', brand: '',
                 mainImage: null, mainImageFile: null, galleryImages: [], galleryFiles: [],
                 variants: [
-                    { id: Date.now(), name: 'Default', price: '', salePrice: '', bv: '', stock: '', sku: '' }
+                    { id: Date.now(), name: 'Default', price: '', salePrice: '', discountPercent: '', bv: '', bvPercent: '', stock: '', sku: '' }
                 ]
             });
             setEditingItem(null);
@@ -904,22 +920,77 @@ const ProductManagement = () => {
                                                         placeholder="e.g. Amul"
                                                     />
                                                 </div>
+                                            </div>
+                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                                                 <div className="space-y-1.5 flex flex-col">
-                                                    <label className="text-[10px] sm:text-xs font-bold text-emerald-600 uppercase tracking-widest ml-1">
-                                                        Business Volume (BV)
+                                                    <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest ml-1">Price (set by seller)</label>
+                                                    <div className="w-full px-4 py-2.5 bg-slate-100 rounded-xl text-sm font-bold text-slate-500">
+                                                        ₹{formData.price !== '' && formData.price !== null ? formData.price : '—'}
+                                                    </div>
+                                                </div>
+                                                <div className="space-y-1.5 flex flex-col">
+                                                    <label className="text-[10px] sm:text-xs font-bold text-brand-600 uppercase tracking-widest ml-1">
+                                                        Discount %
                                                     </label>
                                                     <input
                                                         type="number"
-                                                        value={formData.bv}
+                                                        min="0"
+                                                        max="100"
+                                                        value={formData.discountPercent}
                                                         onChange={(e) =>
                                                             setFormData({
                                                                 ...formData,
-                                                                bv: e.target.value,
+                                                                discountPercent: e.target.value,
+                                                            })
+                                                        }
+                                                        className="w-full px-4 py-2.5 bg-brand-50/60 border border-brand-100 rounded-xl text-sm font-semibold outline-none ring-brand-500/10 focus:ring-2"
+                                                        placeholder={formData.discountPercent === '' && formData.salePrice ? `Current sale price ₹${formData.salePrice}` : 'e.g. 10'}
+                                                    />
+                                                </div>
+                                                <div className="space-y-1.5 flex flex-col">
+                                                    <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest ml-1">Sale Price (auto)</label>
+                                                    <div className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl text-sm font-bold text-brand-600">
+                                                        {formData.discountPercent !== '' && !isNaN(Number(formData.discountPercent)) && formData.price !== ''
+                                                            ? `₹${(Number(formData.price) - (Number(formData.price) * Number(formData.discountPercent)) / 100).toFixed(2)}`
+                                                            : formData.salePrice
+                                                                ? `₹${formData.salePrice} (legacy)`
+                                                                : '—'}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                                <div className="space-y-1.5 flex flex-col">
+                                                    <label className="text-[10px] sm:text-xs font-bold text-emerald-600 uppercase tracking-widest ml-1">
+                                                        BV %
+                                                    </label>
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        max="100"
+                                                        value={formData.bvPercent}
+                                                        onChange={(e) =>
+                                                            setFormData({
+                                                                ...formData,
+                                                                bvPercent: e.target.value,
                                                             })
                                                         }
                                                         className="w-full px-4 py-2.5 bg-emerald-50/60 border border-emerald-100 rounded-xl text-sm font-semibold outline-none ring-emerald-500/10 focus:ring-2"
-                                                        placeholder="Optional (Auto 50% of price)"
+                                                        placeholder={formData.bvPercent === '' && formData.bv ? `Current BV ${formData.bv}` : 'e.g. 50'}
                                                     />
+                                                </div>
+                                                <div className="space-y-1.5 flex flex-col">
+                                                    <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest ml-1">Business Volume (auto)</label>
+                                                    <div className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl text-sm font-bold text-emerald-600">
+                                                        {(() => {
+                                                            const effectiveSalePrice = formData.discountPercent !== '' && !isNaN(Number(formData.discountPercent)) && formData.price !== ''
+                                                                ? Number(formData.price) - (Number(formData.price) * Number(formData.discountPercent)) / 100
+                                                                : Number(formData.salePrice || formData.price || 0);
+                                                            if (formData.bvPercent !== '' && !isNaN(Number(formData.bvPercent))) {
+                                                                return `${((effectiveSalePrice * Number(formData.bvPercent)) / 100).toFixed(2)}`;
+                                                            }
+                                                            return formData.bv ? `${formData.bv} (legacy)` : '—';
+                                                        })()}
+                                                    </div>
                                                 </div>
                                             </div>
                                         </div>
@@ -977,7 +1048,7 @@ const ProductManagement = () => {
                                                 <h4 className="text-sm font-bold text-slate-900">Product Variants</h4>
                                                 <button
                                                     type="button"
-                                                    onClick={() => setFormData({ ...formData, variants: [...formData.variants, { id: Date.now(), name: '', price: '', salePrice: '', stock: '' }] })}
+                                                    onClick={() => setFormData({ ...formData, variants: [...formData.variants, { id: Date.now(), name: '', price: '', salePrice: '', discountPercent: '', bv: '', bvPercent: '', stock: '' }] })}
                                                     className="rounded-xl bg-rose-50 px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-rose-600 transition-colors hover:bg-rose-100"
                                                 >
                                                     + ADD
@@ -1015,32 +1086,53 @@ const ProductManagement = () => {
                                                                 />
                                                             </div>
                                                             <div className="space-y-1.5">
-                                                                <label className="ml-1 text-[8px] font-bold uppercase tracking-widest text-brand-500">Sale Price</label>
+                                                                <label className="ml-1 text-[8px] font-bold uppercase tracking-widest text-brand-500">Discount %</label>
                                                                 <input
                                                                     type="number"
-                                                                    value={v.salePrice}
+                                                                    min="0"
+                                                                    max="100"
+                                                                    value={v.discountPercent ?? ''}
                                                                     onChange={e => {
                                                                         const news = [...formData.variants];
-                                                                        news[i].salePrice = e.target.value;
+                                                                        news[i].discountPercent = e.target.value;
                                                                         setFormData({ ...formData, variants: news });
                                                                     }}
-                                                                    placeholder="150"
+                                                                    placeholder={(v.discountPercent === '' || v.discountPercent === undefined) && v.salePrice ? `Current ₹${v.salePrice}` : 'e.g. 10'}
                                                                     className="w-full rounded-xl border border-brand-200 bg-brand-50/60 px-4 py-2.5 text-sm outline-none ring-0 focus:border-brand-300 focus:ring-2 focus:ring-brand-100"
                                                                 />
+                                                                <p className="ml-1 text-[9px] font-bold text-slate-400">
+                                                                    {v.discountPercent !== '' && v.discountPercent !== undefined && !isNaN(Number(v.discountPercent)) && v.price !== ''
+                                                                        ? `→ Sale Price ₹${(Number(v.price || 0) - (Number(v.price || 0) * Number(v.discountPercent)) / 100).toFixed(2)}`
+                                                                        : v.salePrice ? `Legacy sale price ₹${v.salePrice}` : ''}
+                                                                </p>
                                                             </div>
                                                             <div className="space-y-1.5">
-                                                                <label className="ml-1 text-[8px] font-bold uppercase tracking-widest text-emerald-600">BV</label>
+                                                                <label className="ml-1 text-[8px] font-bold uppercase tracking-widest text-emerald-600">BV %</label>
                                                                 <input
                                                                     type="number"
-                                                                    value={v.bv || ''}
+                                                                    min="0"
+                                                                    max="100"
+                                                                    value={v.bvPercent ?? ''}
                                                                     onChange={e => {
                                                                         const news = [...formData.variants];
-                                                                        news[i].bv = e.target.value;
+                                                                        news[i].bvPercent = e.target.value;
                                                                         setFormData({ ...formData, variants: news });
                                                                     }}
-                                                                    placeholder="Auto 50%"
+                                                                    placeholder={(v.bvPercent === '' || v.bvPercent === undefined) && v.bv ? `Current ${v.bv}` : 'e.g. 50'}
                                                                     className="w-full rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5 text-sm outline-none ring-0 focus:border-emerald-300 focus:ring-2 focus:ring-emerald-100"
                                                                 />
+                                                                <p className="ml-1 text-[9px] font-bold text-slate-400">
+                                                                    {(() => {
+                                                                        const vPrice = Number(v.price || 0);
+                                                                        const effectiveSalePrice = v.discountPercent !== '' && v.discountPercent !== undefined && !isNaN(Number(v.discountPercent))
+                                                                            ? vPrice - (vPrice * Number(v.discountPercent)) / 100
+                                                                            : Number(v.salePrice || vPrice);
+                                                                        if (v.bvPercent !== '' && v.bvPercent !== undefined && !isNaN(Number(v.bvPercent))) {
+                                                                            return `→ BV ${((effectiveSalePrice * Number(v.bvPercent)) / 100).toFixed(2)}`;
+                                                                        }
+                                                                        return v.bv ? `Legacy BV ${v.bv}` : '';
+                                                                    })()}
+                                                                </p>
                                                             </div>
                                                             <div className="space-y-1.5">
                                                                 <label className="ml-1 text-[8px] font-bold uppercase tracking-widest text-slate-400">Stock</label>

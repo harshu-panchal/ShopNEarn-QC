@@ -32,7 +32,6 @@ import {
   resolveCatalogStockForProducts,
   resolveFranchiseCatalogScope,
 } from "../services/franchise/franchiseStockResolver.js";
-import { getMlmConfig } from "../services/mlm/mlmConfigService.js";
 
 // Phase 3 P3-5: when search term is reasonably specific and the env flag
 // is enabled, prefer Mongo's `name + tags` text index over case-insensitive
@@ -426,7 +425,7 @@ export const getProducts = async (req, res) => {
       const [rawProducts, total] = await Promise.all([
         Product.find(finalQuery)
           .select(
-            "name slug description sku price salePrice stock brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants createdAt",
+            "name slug description sku price salePrice discountPercent bv bvPercent stock brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants createdAt",
           )
           // No .populate() — names resolved via cache-backed entityNameCache
           .sort(sortQuery)
@@ -685,7 +684,7 @@ export const getSellerProducts = async (req, res) => {
     ] = await Promise.all([
       Product.find(query)
         .select(
-          "name slug description sku price salePrice stock lowStockAlert brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants createdAt",
+          "name slug description sku price salePrice discountPercent bv bvPercent stock lowStockAlert brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants createdAt",
         )
         .populate("headerId", "name")
         .populate("categoryId", "name")
@@ -788,45 +787,106 @@ export const getSellerProducts = async (req, res) => {
   }
 };
 
-async function applyBvDefaults(productData) {
-  try {
-    const mlmConfig = await getMlmConfig();
-    const defaultPct = Number(mlmConfig?.defaultBvPercentage ?? 50);
+function parsePercent(value) {
+  if (value === undefined || value === null || String(value).trim() === "") return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : NaN;
+}
 
-    const priceToUse = Number(
-      productData.salePrice && Number(productData.salePrice) > 0
-        ? productData.salePrice
-        : productData.price || 0,
+function computeSalePriceFromDiscount(price, discountPercent) {
+  return Number((price - (price * discountPercent) / 100).toFixed(2));
+}
+
+function computeBvFromPercent(salePrice, bvPercent) {
+  return Number(((salePrice * bvPercent) / 100).toFixed(2));
+}
+
+/**
+ * Percentage-driven pricing: admin/seller enter `price` + `discountPercent`
+ * (and `bvPercent`); `salePrice`/`bv` are always derived here, never typed
+ * directly. On create both percentages are mandatory. On update, a product
+ * that predates this feature (no stored discountPercent/bvPercent, i.e.
+ * `existing` has none) keeps its legacy flat salePrice/bv untouched until
+ * the percentage is explicitly set on it — so editing unrelated fields
+ * never silently resets an existing product's pricing.
+ *
+ * Mutates `productData` (and each variant) in place with the resolved
+ * salePrice/bv. Returns an array of validation error strings (empty on
+ * success).
+ */
+function applyPercentagePricing(productData, { existingProduct = null, isCreate = false } = {}) {
+  const errors = [];
+
+  const applyOne = (target, existing, label, fallbackPrice) => {
+    const price = Number(
+      target.price !== undefined && target.price !== null && target.price !== ""
+        ? target.price
+        : existing?.price !== undefined && existing?.price !== null
+          ? existing.price
+          : fallbackPrice,
     );
 
-    if (productData.bv === undefined || productData.bv === null || productData.bv === "") {
-      productData.bv = Number(((priceToUse * defaultPct) / 100).toFixed(2));
+    const discountRaw = parsePercent(target.discountPercent);
+    if (Number.isNaN(discountRaw)) {
+      errors.push(`${label}: discountPercent must be a number between 0 and 100`);
+    } else if (discountRaw !== null) {
+      if (discountRaw < 0 || discountRaw > 100) {
+        errors.push(`${label}: discountPercent must be between 0 and 100`);
+      } else if (!Number.isFinite(price) || price < 0) {
+        errors.push(`${label}: a valid price is required to compute salePrice from discountPercent`);
+      } else {
+        target.discountPercent = discountRaw;
+        target.salePrice = computeSalePriceFromDiscount(price, discountRaw);
+      }
+    } else if (isCreate || !existing) {
+      errors.push(`${label}: discountPercent is required`);
     } else {
-      productData.bv = Math.max(0, Number(productData.bv));
+      delete target.discountPercent;
+      delete target.salePrice;
     }
 
-    if (Array.isArray(productData.variants)) {
-      productData.variants = productData.variants.map((v) => {
-        const vPrice = Number(
-          v.salePrice && Number(v.salePrice) > 0
-            ? v.salePrice
-            : v.price || priceToUse,
-        );
-        let vBv = v.bv;
-        if (vBv === undefined || vBv === null || vBv === "") {
-          vBv = Number(((vPrice * defaultPct) / 100).toFixed(2));
-        } else {
-          vBv = Math.max(0, Number(vBv));
-        }
-        return {
-          ...v,
-          bv: vBv,
-        };
-      });
+    const salePriceForBv =
+      target.salePrice !== undefined
+        ? Number(target.salePrice)
+        : Number(existing?.salePrice ?? price);
+
+    const bvRaw = parsePercent(target.bvPercent);
+    if (Number.isNaN(bvRaw)) {
+      errors.push(`${label}: bvPercent must be a number between 0 and 100`);
+    } else if (bvRaw !== null) {
+      if (bvRaw < 0 || bvRaw > 100) {
+        errors.push(`${label}: bvPercent must be between 0 and 100`);
+      } else if (!Number.isFinite(salePriceForBv) || salePriceForBv < 0) {
+        errors.push(`${label}: a valid sale price is required to compute bv from bvPercent`);
+      } else {
+        target.bvPercent = bvRaw;
+        target.bv = computeBvFromPercent(salePriceForBv, bvRaw);
+      }
+    } else if (isCreate || !existing) {
+      errors.push(`${label}: bvPercent is required`);
+    } else {
+      delete target.bvPercent;
+      delete target.bv;
     }
-  } catch (err) {
-    logger.error("Error applying BV defaults to product", { scope: "applyBvDefaults", error: err });
+  };
+
+  applyOne(productData, existingProduct, "Product");
+
+  if (Array.isArray(productData.variants)) {
+    const rootFallbackPrice = Number(productData.price ?? existingProduct?.price);
+    productData.variants.forEach((variant, idx) => {
+      const existingVariant =
+        existingProduct?.variants?.find((v) => variant.sku && v.sku === variant.sku) || null;
+      applyOne(
+        variant,
+        existingVariant,
+        `Variant ${idx + 1}${variant?.name ? ` (${variant.name})` : ""}`,
+        rootFallbackPrice,
+      );
+    });
   }
+
+  return errors;
 }
 
 /* ===============================
@@ -953,7 +1013,10 @@ export const createProduct = async (req, res) => {
             : makeProductSku(productData.name, idx + 1),
       }));
     }
-    await applyBvDefaults(productData);
+    const pricingErrors = applyPercentagePricing(productData, { isCreate: true });
+    if (pricingErrors.length > 0) {
+      return handleResponse(res, 400, pricingErrors.join("; "));
+    }
     syncMasterStockFromVariants(productData);
 
     let moderationUpdate = {};
@@ -1117,7 +1180,10 @@ export const updateProduct = async (req, res) => {
             : makeProductSku(skuBaseName, idx + 1),
       }));
     }
-    await applyBvDefaults(productData);
+    const pricingErrors = applyPercentagePricing(productData, { existingProduct: product });
+    if (pricingErrors.length > 0) {
+      return handleResponse(res, 400, pricingErrors.join("; "));
+    }
     syncMasterStockFromVariants(productData);
 
     let moderationUpdate = {};
@@ -1235,7 +1301,7 @@ export const getProductById = async (req, res) => {
       async () =>
         Product.findById(id)
           .select(
-            "name slug description sku price salePrice stock lowStockAlert brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants createdAt",
+            "name slug description sku price salePrice discountPercent bv bvPercent stock lowStockAlert brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants createdAt",
           )
           .populate("headerId", "name")
           .populate("categoryId", "name")
@@ -1360,7 +1426,7 @@ export const getModerationProducts = async (req, res) => {
       await Promise.all([
         Product.find(moderatedQuery)
           .select(
-            "name slug description sku price salePrice stock lowStockAlert brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants createdAt",
+            "name slug description sku price salePrice discountPercent bv bvPercent stock lowStockAlert brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants createdAt",
           )
           .populate("headerId", "name")
           .populate("categoryId", "name")

@@ -342,6 +342,10 @@ async function creditDirectReferralEarning({
     idempotencyKey,
     correlationId,
     session,
+    // Direct referral activation income is excluded from the daily
+    // earning cap — only binary/pair, repurchase, royalty and other
+    // non-referral bonus types draw against `dailyEarningCap`.
+    skipDailyCap: true,
   });
 
   return { event, amount: event?.cappedAmount || amount };

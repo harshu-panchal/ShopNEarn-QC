@@ -33,6 +33,16 @@ const productSchema = new mongoose.Schema(
             default: 0,
             min: 0,
         },
+        // Admin/seller enter this percentage; `salePrice` is derived from
+        // it (price - price * discountPercent / 100) and kept in sync by
+        // the controller. Null means this product predates percentage-based
+        // pricing and still carries a hand-entered flat `salePrice`.
+        discountPercent: {
+            type: Number,
+            default: null,
+            min: 0,
+            max: 100,
+        },
         stock: {
             type: Number,
             required: true,
@@ -118,17 +128,37 @@ const productSchema = new mongoose.Schema(
             default: null,
             min: 0,
         },
+        // Percentage of `salePrice` that `bv` is derived from. Same
+        // null-means-legacy-flat-value convention as `discountPercent`.
+        bvPercent: {
+            type: Number,
+            default: null,
+            min: 0,
+            max: 100,
+        },
         variants: [
             {
                 name: String,
                 price: Number,
                 salePrice: Number,
+                discountPercent: {
+                    type: Number,
+                    default: null,
+                    min: 0,
+                    max: 100,
+                },
                 stock: Number,
                 sku: String,
                 bv: {
                     type: Number,
                     default: null,
                     min: 0,
+                },
+                bvPercent: {
+                    type: Number,
+                    default: null,
+                    min: 0,
+                    max: 100,
                 },
             }
         ],
