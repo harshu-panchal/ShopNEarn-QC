@@ -14,6 +14,7 @@ import {
 import { applyRegistrationBonusInSession } from "./mlm/mlmSignupBonusService.js";
 import { sendCustomerWelcomeEmail } from "./emailService.js";
 import { generateUniqueUserId } from "../utils/userIdGenerator.js";
+import { isDuplicatePhoneAllowed } from "../utils/duplicatePhonePolicy.js";
 
 const OTP_EXPIRY_MINUTES = () => parseInt(process.env.OTP_EXPIRY_MINUTES || "5", 10);
 const OTP_RESEND_COOLDOWN_SECONDS = () =>
@@ -135,9 +136,24 @@ export async function issueCustomerOtp({
     throw err;
   }
 
-  let customer = await Customer.findOne({ phone }).select(
-    "+otpHash +otpExpiresAt +otpFailedAttempts +otpLockedUntil +otpLastSentAt +otpSessionVersion +otp +otpExpiry +_signupPasswordPlaintext",
-  );
+  const otpFields =
+    "+otpHash +otpExpiresAt +otpFailedAttempts +otpLockedUntil +otpLastSentAt +otpSessionVersion +otp +otpExpiry +_signupPasswordPlaintext";
+
+  // TEMPORARY duplicate-phone mode (see utils/duplicatePhonePolicy.js):
+  // a signup on an allowed number only re-uses an abandoned
+  // (un-verified) row; otherwise a brand-new account is created even
+  // though a verified account already owns this number.
+  const allowDuplicateSignup = flow === "signup" && isDuplicatePhoneAllowed(phone);
+
+  // Several rows may share a phone (duplicate mode, or rows left over
+  // from it). Login always resolves to the oldest verified account.
+  let customer = allowDuplicateSignup
+    ? await Customer.findOne({ phone, isVerified: false })
+        .sort({ createdAt: -1 })
+        .select(otpFields)
+    : await Customer.findOne({ phone })
+        .sort({ isVerified: -1, createdAt: 1 })
+        .select(otpFields);
 
   // LOGIN flow: refuse to issue an OTP for phones that don't have a
   // verified Customer row. Previously the dev/mock branch silently
@@ -348,9 +364,21 @@ export async function verifyCustomerOtpCode({
     throw err;
   }
 
-  const customer = await Customer.findOne({ phone }).select(
-    "+otpHash +otpExpiresAt +otpFailedAttempts +otpLockedUntil +otpSessionVersion +otp +otpExpiry +_signupPasswordPlaintext",
-  );
+  // Only rows with a pending OTP can be verified. Normally that is one
+  // row; in duplicate-phone mode several accounts on the same number
+  // may each hold a pending OTP, so pick the one whose code matches
+  // (falling back to the most recently sent, which takes the failure).
+  const pending = await Customer.find({
+    phone,
+    otpHash: { $exists: true, $ne: null },
+  })
+    .sort({ otpLastSentAt: -1 })
+    .select(
+      "+otpHash +otpExpiresAt +otpFailedAttempts +otpLockedUntil +otpLastSentAt +otpSessionVersion +otp +otpExpiry +_signupPasswordPlaintext",
+    );
+  const submittedHash = hashOtp(phone, code);
+  const customer =
+    pending.find((row) => row.otpHash === submittedHash) || pending[0] || null;
   if (!customer) {
     const err = new Error("Invalid or expired OTP");
     err.statusCode = 400;

@@ -104,7 +104,8 @@ export const signupCustomer = async (req, res) => {
         // NOTE: Customer-MLM-rebuild Phase 7 (PO-request): the
         // email-uniqueness pre-check was removed — multiple customers
         // are allowed to share the same email (login disambiguates
-        // by password). Phone IS still unique, and `issueCustomerOtp`
+        // by password). Phone IS still unique (unless the temporary
+        // ALLOW_DUPLICATE_PHONE_SIGNUP switch is on), and `issueCustomerOtp`
         // keys off phone, so retrying signup with the same phone +
         // email re-uses the same not-yet-verified row.
         try {
@@ -355,32 +356,32 @@ export const loginWithPassword = async (req, res) => {
                     code: "INVALID_CREDENTIALS",
                 });
             }
-            const byPhone = await Customer.findOne({ phone }).select(
-                "+password",
-            );
-            if (byPhone) candidates = [byPhone];
+            // Duplicate-phone mode (utils/duplicatePhonePolicy.js) can
+            // leave several accounts on one number: try each, oldest first.
+            candidates = await Customer.find({ phone })
+                .sort({ createdAt: 1 })
+                .select("+password");
         }
 
         // Walk candidates in order, returning the first one whose
-        // bcrypt comparison succeeds. The list is effectively always
-        // one row (User ID and phone both have unique indexes); the
-        // loop survives as a generic shape in case a future
-        // identifier type is added.
+        // bcrypt comparison succeeds. Usually one row; a phone can
+        // match several accounts while duplicate-phone mode is (or
+        // was) on. The blocked check runs after the password matches
+        // so one blocked account doesn't lock out the others.
         let matched = null;
         for (const candidate of candidates) {
             if (!candidate || !candidate.isVerified || !candidate.password) {
                 continue;
             }
-            if (candidate.isActive === false) {
-                return handleResponse(res, 403, "Your account has been blocked by an administrator.", {
-                    code: "ACCOUNT_BLOCKED",
-                });
-            }
             // eslint-disable-next-line no-await-in-loop -- candidate
-            // bcrypt comparisons run sequentially; the loop is short
-            // (currently always at most one iteration).
+            // bcrypt comparisons run sequentially; the loop is short.
             const ok = await bcrypt.compare(payload.password, candidate.password);
             if (ok) {
+                if (candidate.isActive === false) {
+                    return handleResponse(res, 403, "Your account has been blocked by an administrator.", {
+                        code: "ACCOUNT_BLOCKED",
+                    });
+                }
                 matched = candidate;
                 break;
             }

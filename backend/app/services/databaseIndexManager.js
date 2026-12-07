@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import * as logger from "./logger.js";
+import { isDuplicatePhoneModeEnabled } from "../utils/duplicatePhonePolicy.js";
 
 /**
  * Database Index Manager Service
@@ -213,8 +214,22 @@ const LEGACY_INDEX_DROPS = [
   { collection: "franchisestockledgers", indexName: "franchisePartnerId_1_productId_1" },
 ];
 
+/**
+ * Indexes switched off by the temporary duplicate-phone mode
+ * (utils/duplicatePhonePolicy.js). While the mode is on they are
+ * dropped and not recreated; once it is off, the normal pass rebuilds
+ * them — which fails (logged) while duplicate rows still exist.
+ */
+function getDuplicatePhoneSkippedIndexes() {
+  if (!isDuplicatePhoneModeEnabled()) return [];
+  return [{ collection: "users", indexName: "idx_phone_unique_partial" }];
+}
+
 async function dropLegacyIndexes() {
-  for (const { collection: collectionName, indexName } of LEGACY_INDEX_DROPS) {
+  for (const { collection: collectionName, indexName } of [
+    ...LEGACY_INDEX_DROPS,
+    ...getDuplicatePhoneSkippedIndexes(),
+  ]) {
     try {
       const collection = mongoose.connection.collection(collectionName);
       const existing = await collection.indexes();
@@ -254,6 +269,12 @@ export async function createAllIndexes() {
   // Drop schema-retired indexes BEFORE we attempt to create the new
   // (relaxed) variants — otherwise Mongo refuses with IndexOptionsConflict.
   await dropLegacyIndexes();
+  const skippedIndexes = getDuplicatePhoneSkippedIndexes();
+  if (skippedIndexes.length > 0) {
+    logger.warn(
+      "[DatabaseIndexManager] ALLOW_DUPLICATE_PHONE_SIGNUP is on — the unique phone index is disabled. Empty it and restart to restore one-account-per-phone.",
+    );
+  }
 
   try {
     for (const [collectionName, indexes] of Object.entries(INDEX_DEFINITIONS)) {
@@ -262,6 +283,13 @@ export async function createAllIndexes() {
       for (const indexDef of indexes) {
         try {
           const indexName = indexDef.options?.name || Object.keys(indexDef.keys).join("_");
+          if (
+            skippedIndexes.some(
+              (s) => s.collection === collectionName && s.indexName === indexName,
+            )
+          ) {
+            continue;
+          }
           
           const existingIndexes = await collection.indexes();
           const indexExists = existingIndexes.some(idx => idx.name === indexName);

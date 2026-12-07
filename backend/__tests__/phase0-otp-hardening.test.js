@@ -1,6 +1,7 @@
 import { jest } from "@jest/globals";
 
 const mockCustomerFindOne = jest.fn();
+const mockCustomerFind = jest.fn();
 const mockCustomerCreate = jest.fn();
 const mockCustomerFindById = jest.fn();
 const mockCustomerExists = jest.fn().mockResolvedValue(false);
@@ -8,6 +9,7 @@ const mockCustomerExists = jest.fn().mockResolvedValue(false);
 jest.unstable_mockModule("../app/models/customer.js", () => ({
   default: {
     findOne: mockCustomerFindOne,
+    find: mockCustomerFind,
     create: mockCustomerCreate,
     findById: mockCustomerFindById,
     exists: mockCustomerExists,
@@ -41,10 +43,21 @@ function buildCustomer(overrides = {}) {
   };
 }
 
+// Chainable query mock: `.sort()` returns the query, `.select()` resolves.
+function makeQuery(value) {
+  const query = {
+    sort: jest.fn(() => query),
+    select: jest.fn().mockResolvedValue(value),
+  };
+  return query;
+}
+
 function mockFindOneSelect(customerOrNull) {
-  mockCustomerFindOne.mockReturnValue({
-    select: jest.fn().mockResolvedValue(customerOrNull),
-  });
+  mockCustomerFindOne.mockReturnValue(makeQuery(customerOrNull));
+  // verifyCustomerOtpCode lists the rows holding a pending OTP.
+  mockCustomerFind.mockReturnValue(
+    makeQuery(customerOrNull?.otpHash ? [customerOrNull] : []),
+  );
 }
 
 describe("Phase 0 OTP hardening", () => {
@@ -112,5 +125,72 @@ describe("Phase 0 OTP hardening", () => {
     expect(customer.otpHash).toBeTruthy();
     expect(customer.otpHash).not.toBe("1234");
     expect(customer.save).toHaveBeenCalled();
+  });
+
+  describe("temporary duplicate-phone mode", () => {
+    afterEach(() => {
+      delete process.env.ALLOW_DUPLICATE_PHONE_SIGNUP;
+    });
+
+    it("rejects signup on a registered number while the switch is off", async () => {
+      mockFindOneSelect(buildCustomer({ phone: "+919876543220", isVerified: true }));
+
+      await expect(
+        issueCustomerOtp({ name: "Dup", rawPhone: "9876543220", flow: "signup" }),
+      ).rejects.toMatchObject({ statusCode: 409, code: "PHONE_ALREADY_REGISTERED" });
+    });
+
+    it("creates a second account on a registered number when allowed", async () => {
+      process.env.ALLOW_DUPLICATE_PHONE_SIGNUP = "9876543221";
+      const fresh = buildCustomer({ _id: "customer-2", phone: "+919876543221" });
+      // No abandoned (un-verified) row on this number to re-use.
+      mockCustomerFindOne.mockReturnValue(makeQuery(null));
+      mockCustomerCreate.mockResolvedValue({ _id: "customer-2" });
+      mockCustomerFindById.mockReturnValue(makeQuery(fresh));
+
+      await issueCustomerOtp({ name: "Dup", rawPhone: "9876543221", flow: "signup" });
+
+      expect(mockCustomerFindOne).toHaveBeenCalledWith({
+        phone: "+919876543221",
+        isVerified: false,
+      });
+      expect(mockCustomerCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ phone: "+919876543221", isVerified: false }),
+      );
+      expect(fresh.otpHash).toBeTruthy();
+    });
+
+    it("keeps blocking numbers that are not on the allowlist", async () => {
+      process.env.ALLOW_DUPLICATE_PHONE_SIGNUP = "9000000000";
+      mockFindOneSelect(buildCustomer({ phone: "+919876543222", isVerified: true }));
+
+      await expect(
+        issueCustomerOtp({ name: "Dup", rawPhone: "9876543222", flow: "signup" }),
+      ).rejects.toMatchObject({ code: "PHONE_ALREADY_REGISTERED" });
+    });
+
+    it("verifies the account whose pending OTP matches", async () => {
+      process.env.ALLOW_DUPLICATE_PHONE_SIGNUP = "*";
+      const phone = "+919876543223";
+      const expires = new Date(Date.now() + 5 * 60 * 1000);
+      // Both rows get an OTP issued; generateOTP is mocked to "1234",
+      // so give the newer row a different hash.
+      const older = buildCustomer({ _id: "a", phone, isVerified: true });
+      mockFindOneSelect(older);
+      await issueCustomerOtp({ rawPhone: phone, flow: "login" });
+      const newer = buildCustomer({
+        _id: "b",
+        phone,
+        isVerified: true,
+        otpHash: "hash-of-another-code",
+        otpExpiresAt: expires,
+      });
+      mockCustomerFind.mockReturnValue(makeQuery([newer, older]));
+
+      const verified = await verifyCustomerOtpCode({ rawPhone: phone, otp: "1234" });
+
+      expect(verified._id).toBe("a");
+      expect(newer.otpFailedAttempts).toBe(0);
+    });
   });
 });

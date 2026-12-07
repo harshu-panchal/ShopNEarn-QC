@@ -286,12 +286,11 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ role: 1, isActive: 1 });
-userSchema.index(
-    { phone: 1 },
-    {
-        unique: true
-    }
-);
+// Phone indexes live in services/databaseIndexManager.js: `idx_phone`
+// (lookups) and `idx_phone_unique_partial` (one account per phone),
+// the latter skipped while the temporary ALLOW_DUPLICATE_PHONE_SIGNUP
+// switch is on. The old schema-level unique `phone_1` was already
+// dropped on every startup via LEGACY_INDEX_DROPS.
 
 userSchema.pre("validate", function(next) {
     if (this.phone) {

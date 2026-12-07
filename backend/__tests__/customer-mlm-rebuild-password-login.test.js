@@ -12,11 +12,12 @@
 import { jest } from "@jest/globals";
 
 const mockCustomerFindOne = jest.fn();
+const mockCustomerFind = jest.fn();
 const mockBcryptCompare = jest.fn();
 const mockJwtSign = jest.fn();
 
 jest.unstable_mockModule("../app/models/customer.js", () => ({
-  default: { findOne: mockCustomerFindOne },
+  default: { findOne: mockCustomerFindOne, find: mockCustomerFind },
 }));
 
 jest.unstable_mockModule("bcrypt", () => ({
@@ -95,7 +96,10 @@ describe("loginWithPassword", () => {
       lastLogin: null,
       save: jest.fn().mockResolvedValue(true),
     };
-    mockCustomerFindOne.mockReturnValueOnce(makeQueryResolving(customer));
+    // Phone login lists every account on the number (find + sort).
+    const query = makeQueryResolving([customer]);
+    query.sort = jest.fn(() => query);
+    mockCustomerFind.mockReturnValueOnce(query);
     mockBcryptCompare.mockResolvedValueOnce(true);
 
     const req = { body: { identifier: "9876543210", password: "Hunter2A" } };
