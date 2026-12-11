@@ -1,4 +1,4 @@
-import { getTotalStock, sortByTotalStockDesc } from "../app/utils/productStockSort.js";
+import { getTotalStock, rankByDiscount, sortByTotalStockDesc } from "../app/utils/productStockSort.js";
 
 describe("product stock sort", () => {
   it("sums variant stock, falling back to product stock without variants", () => {
@@ -15,5 +15,23 @@ describe("product stock sort", () => {
       { id: "out-old", stock: 0 },
     ]);
     expect(sorted.map((p) => p.id)).toEqual(["high", "low", "out-new", "out-old"]);
+  });
+});
+
+describe("top-discount ranking", () => {
+  it("keeps only discounted in-stock products, biggest discount first", () => {
+    const ranked = rankByDiscount([
+      { id: "ten", stock: 3, price: 100, salePrice: 90 },
+      { id: "no-discount", stock: 3, price: 100, salePrice: 0 },
+      { id: "sold-out", stock: 0, price: 100, salePrice: 10 },
+      {
+        id: "variant",
+        variants: [
+          { stock: 0, price: 100, salePrice: 5 },
+          { stock: 2, price: 100, salePrice: 60 },
+        ],
+      },
+    ]);
+    expect(ranked.map((p) => p.id)).toEqual(["variant", "ten"]);
   });
 });

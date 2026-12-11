@@ -31,6 +31,7 @@ import {
 import PromoMarquee from "../components/home/PromoMarquee";
 import QuickCategorySlider from "../components/home/QuickCategorySlider";
 import LowestPriceSection from "../components/home/LowestPriceSection";
+import { focusBestDiscountVariant } from "@/core/utils/productStock";
 import OfferSections from "../components/home/OfferSections";
 import CategoryProductFeed from "../components/home/CategoryProductFeed";
 
@@ -208,6 +209,7 @@ const Home = () => {
   const [categories, setCategories] = useState(() => cachedHomePageData?.categories || [ALL_CATEGORY]);
   const [activeCategory, setActiveCategory] = useState(() => cachedHomePageData?.activeCategory || ALL_CATEGORY);
   const [products, setProducts] = useState(() => cachedHomePageData?.products || []);
+  const [dealProducts, setDealProducts] = useState(() => cachedHomePageData?.dealProducts || []);
   const [quickCategories, setQuickCategories] = useState(() => cachedHomePageData?.quickCategories || []);
   const [isLoading, setIsLoading] = useState(() => !cachedHomePageData);
   const [heroConfig, setHeroConfig] = useState(() => cachedHomePageData?.heroConfig || heroConfigMemoryCache.__home__ || EMPTY_HERO_CONFIG);
@@ -229,6 +231,7 @@ const Home = () => {
     setCategories(data.categories || [ALL_CATEGORY]);
     setQuickCategories(data.quickCategories || []);
     setProducts(data.products || []);
+    setDealProducts(data.dealProducts || []);
     setOfferSections(data.offerSections || []);
     if (data.heroConfig) setHeroConfig(data.heroConfig);
     setActiveCategory((prev) => {
@@ -264,15 +267,18 @@ const Home = () => {
         offerParams.lat = currentLocation.latitude;
         offerParams.lng = currentLocation.longitude;
       }
-      const [catRes, prodRes, sectionsRes] = await Promise.all([
+      const dealParams = { ...productParams, limit: 12, sort: "top-discount" };
+      const [catRes, prodRes, sectionsRes, dealRes] = await Promise.all([
         customerApi.getCategories(),
         customerApi.getProducts(productParams, { forceRefresh: true, ttl: 0 }),
         customerApi.getOfferSections(offerParams).catch(() => ({ data: {} })),
+        customerApi.getProducts(dealParams, { forceRefresh: true, ttl: 0 }).catch(() => ({ data: {} })),
       ]);
       const nextHomeData = {
         categories: [ALL_CATEGORY],
         activeCategory: ALL_CATEGORY,
         products: [],
+        dealProducts: [],
         quickCategories: [],
         offerSections: [],
         categoryMap: {},
@@ -301,6 +307,10 @@ const Home = () => {
         const rawResult = prodRes.data.result;
         const dbProds = Array.isArray(prodRes.data.results) ? prodRes.data.results : Array.isArray(rawResult?.items) ? rawResult.items : Array.isArray(rawResult) ? rawResult : [];
         nextHomeData.products = dbProds.map(normalizeRawProduct);
+      }
+      const dealItems = dealRes?.data?.result?.items;
+      if (Array.isArray(dealItems)) {
+        nextHomeData.dealProducts = dealItems.map((p) => focusBestDiscountVariant(normalizeRawProduct(p)));
       }
       const sectionsList = sectionsRes?.data?.results || sectionsRes?.data?.result || sectionsRes?.data;
       nextHomeData.offerSections = Array.isArray(sectionsList) ? sectionsList : [];
@@ -413,7 +423,7 @@ const Home = () => {
 
           <PromoMarquee />
           <QuickCategorySlider categories={effectiveQuickCategories} onCategoryClick={(id) => navigate(`/category/${id}`)} />
-          <LowestPriceSection products={products} onSeeAll={() => navigate("/category/all")} />
+          <LowestPriceSection products={dealProducts} onSeeAll={() => navigate("/category/all")} />
           <OfferSections sections={offerSections} noServiceData={noServiceData} />
 
           <CategoryProductFeed

@@ -129,3 +129,27 @@ export function pickInStockVariant(product, preferred) {
   if (preferred && hasStock(preferred)) return preferred;
   return variants.find(hasStock) || preferred || variants[0] || null;
 }
+
+/**
+ * For deal listings: present the product as its most-discounted in-stock
+ * variant. That variant is moved first and its prices copied onto the
+ * product, so the card and the detail sheet both open on it.
+ */
+export function focusBestDiscountVariant(product) {
+  const variants = Array.isArray(product?.variants) ? product.variants : [];
+  const discountOf = (v) => {
+    const mrp = Number(v?.price) || 0;
+    const sale = Number(v?.salePrice) || 0;
+    return mrp > 0 && sale > 0 && sale < mrp ? (mrp - sale) / mrp : 0;
+  };
+  const [best] = variants
+    .filter((v) => Number(v?.stock) > 0 && discountOf(v) > 0)
+    .sort((a, b) => discountOf(b) - discountOf(a));
+  if (!best) return product;
+  return {
+    ...product,
+    price: Number(best.salePrice),
+    originalPrice: Number(best.price),
+    variants: [best, ...variants.filter((v) => v !== best)],
+  };
+}
