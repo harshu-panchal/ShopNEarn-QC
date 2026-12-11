@@ -28,7 +28,7 @@ import {
 } from "../services/productModerationService.js";
 import { buildSearchRegex } from "../utils/regex.js";
 import { syncMasterStockFromVariants } from "../utils/productStockUtils.js";
-import { sortByTotalStockDesc } from "../utils/productStockSort.js";
+import { rankByDiscount, sortByTotalStockDesc } from "../utils/productStockSort.js";
 import {
   resolveCatalogStockForProducts,
   resolveFranchiseCatalogScope,
@@ -426,12 +426,19 @@ export const getProducts = async (req, res) => {
       "name slug description sku price salePrice discountPercent bv bvPercent stock brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants createdAt";
 
     // "in-stock": total variant stock, highest first (newest breaks ties).
-    // A DB sort can't do this: the stock a customer sees may come from the
+    // "top-discount": only discounted in-stock products, biggest % off first.
+    // A DB sort can't do these: the stock a customer sees may come from the
     // nearest franchise's ledger. So rank every match on that resolved
     // stock first, then load only the requested page.
-    const fetchPageByStock = async () => {
+    const rankers = {
+      "in-stock": sortByTotalStockDesc,
+      "top-discount": rankByDiscount,
+    };
+    const fetchRankedPage = async (rank) => {
       const candidates = await Product.find(finalQuery)
-        .select("stock variants.stock variants.sku variants.name")
+        .select(
+          "price salePrice stock variants.price variants.salePrice variants.stock variants.sku variants.name",
+        )
         .sort({ createdAt: -1, _id: -1 })
         .lean();
       await resolveCatalogStockForProducts(candidates, {
@@ -439,7 +446,8 @@ export const getProducts = async (req, res) => {
         lng,
         pincode: req.query.pincode,
       });
-      const pageIds = sortByTotalStockDesc(candidates)
+      const ranked = rank(candidates);
+      const pageIds = ranked
         .slice(skip, skip + limit)
         .map((p) => p._id);
       const docs = await Product.find({ _id: { $in: pageIds } })
@@ -448,7 +456,7 @@ export const getProducts = async (req, res) => {
       const docsById = new Map(docs.map((d) => [String(d._id), d]));
       return [
         pageIds.map((id) => docsById.get(String(id))).filter(Boolean),
-        candidates.length,
+        ranked.length,
       ];
     };
 
@@ -465,8 +473,8 @@ export const getProducts = async (req, res) => {
       ]);
 
     const fetchFn = async () => {
-      const [rawProducts, total] = await (sortKey === "in-stock"
-        ? fetchPageByStock()
+      const [rawProducts, total] = await (rankers[sortKey]
+        ? fetchRankedPage(rankers[sortKey])
         : fetchPageBySortQuery());
 
       // Collect unique category IDs (headerId, categoryId, subcategoryId) and seller IDs
