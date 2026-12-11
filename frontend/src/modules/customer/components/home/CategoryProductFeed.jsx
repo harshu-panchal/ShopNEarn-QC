@@ -60,7 +60,7 @@ const CategoryProductFeed = ({ activeCategory, location }) => {
 
   const buildParams = useCallback(
     (pageNum) => {
-      const params = { page: pageNum, limit: PAGE_SIZE, sort: "newest" };
+      const params = { page: pageNum, limit: PAGE_SIZE, sort: "in-stock" };
       const headerId = activeCategory?._id;
       if (headerId && headerId !== "all") {
         params.headerId = headerId;

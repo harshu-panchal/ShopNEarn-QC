@@ -9,7 +9,7 @@ import { useToast } from '@shared/components/ui/Toast';
 import { useSettings } from '@core/context/SettingsContext';
 import { cn } from '@/lib/utils';
 import { applyCloudinaryTransform } from '@/core/utils/imageUtils';
-import { getAvailableStock } from '@/core/utils/productStock';
+import { getAvailableStock, pickInStockVariant } from '@/core/utils/productStock';
 import { customerApi } from '../../services/customerApi';
 import { Button } from '@/components/ui/button';
 import { Loader2 } from 'lucide-react';
@@ -63,7 +63,7 @@ const ProductDetailSheet = () => {
     // Update variant when product changes
     useEffect(() => {
         if (selectedProduct && selectedProduct.variants && selectedProduct.variants.length > 0) {
-            setSelectedVariant(selectedProduct.variants[0]);
+            setSelectedVariant(pickInStockVariant(selectedProduct, selectedProduct.variants[0]));
         } else {
             setSelectedVariant(null);
         }

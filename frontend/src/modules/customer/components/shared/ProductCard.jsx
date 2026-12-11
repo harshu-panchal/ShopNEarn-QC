@@ -8,7 +8,7 @@ import { useCart } from "../../context/CartContext";
 import { useToast } from "@shared/components/ui/Toast";
 import { useCartAnimation } from "../../context/CartAnimationContext";
 import { applyCloudinaryTransform } from "@/core/utils/imageUtils";
-import { getAvailableStock } from "@/core/utils/productStock";
+import { getAvailableStock, pickInStockVariant } from "@/core/utils/productStock";
 
 import { motion, AnimatePresence } from "framer-motion";
 import { Clock } from "lucide-react";
@@ -50,7 +50,12 @@ const ProductCard = React.memo(
         return effective === displayed || mrp === displayed;
       };
 
-      const picked = variants.find(matchesDisplayedPrice) || variants[0];
+      // Switch away from an out-of-stock variant when another one has stock,
+      // so price and ADD button reflect something that can be bought.
+      const picked = pickInStockVariant(
+        product,
+        variants.find(matchesDisplayedPrice) || variants[0],
+      );
       const key = String(picked?.sku || picked?.name || "").trim();
       return {
         key,
@@ -73,6 +78,14 @@ const ProductCard = React.memo(
         }
         return product.originalPrice;
     }, [defaultVariant, product.originalPrice]);
+
+    // Name of the variant being priced / added. "Default" is the admin
+    // form's placeholder for products without real variants.
+    const variantName = defaultVariant?.name || "";
+    const unitLabel =
+      variantName && variantName.toLowerCase() !== "default"
+        ? variantName
+        : product.weight || "1 unit";
 
     const productId = product.id || product._id;
     const variantKey = String(defaultVariant?.key || "").trim();
@@ -284,10 +297,11 @@ const ProductCard = React.memo(
             </div>
             <div
               className={cn(
-                "bg-brand-50 text-brand-600 font-bold rounded px-1.5 py-0 tracking-wide",
+                "bg-brand-50 text-brand-600 font-bold rounded px-1.5 py-0 tracking-wide min-w-0 truncate",
                 compact ? "text-[8px]" : "text-[8px] sm:text-[9px]",
-              )}>
-              {product.weight || "1 unit"}
+              )}
+              title={unitLabel}>
+              {unitLabel}
             </div>
           </div>
 

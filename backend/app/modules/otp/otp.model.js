@@ -18,7 +18,7 @@ const otpSessionSchema = new mongoose.Schema(
     },
     purpose: {
       type: String,
-      enum: ["LOGIN", "SIGNUP", "PASSWORD_RESET", "TWO_FACTOR"],
+      enum: ["LOGIN", "SIGNUP", "PASSWORD_RESET"],
       required: true,
     },
     otpHash: {

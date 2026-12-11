@@ -11,8 +11,7 @@ import {
     ShieldCheck,
     ArrowRight,
     Eye,
-    EyeOff,
-    Smartphone
+    EyeOff
 } from 'lucide-react';
 import { toast } from 'sonner';
 import Lottie from 'lottie-react';
@@ -37,93 +36,9 @@ const AdminAuth = () => {
         phone: ''
     });
 
-    // 2FA: null (not in 2FA yet) | 'collect-phone' (first-time setup,
-    // admin has no phone on file) | 'otp' (OTP sent, awaiting code)
-    const [twoFactorStage, setTwoFactorStage] = useState(null);
-    const [pendingToken, setPendingToken] = useState('');
-    const [maskedPhone, setMaskedPhone] = useState('');
-    const [otpCode, setOtpCode] = useState('');
-    const [otpPhone, setOtpPhone] = useState('');
-
     const handleChange = (e) => {
         const { name, value } = e.target;
         setFormData({ ...formData, [name]: value });
-    };
-
-    const finishLoginWithPayload = (result) => {
-        const { token, admin } = result;
-        const authData = { ...admin, token, role: 'admin' };
-        login(authData);
-        toast.success('Welcome back, Administrator.');
-        navigate('/admin');
-    };
-
-    const resetTwoFactor = () => {
-        setTwoFactorStage(null);
-        setPendingToken('');
-        setMaskedPhone('');
-        setOtpCode('');
-        setOtpPhone('');
-    };
-
-    const handleSendPhoneForTwoFactor = async (e) => {
-        e.preventDefault();
-        if (!otpPhone.trim()) {
-            toast.error('Please enter your phone number');
-            return;
-        }
-        setIsLoading(true);
-        try {
-            const response = await adminApi.sendTwoFactorOtp({ pendingToken, phone: otpPhone.trim() });
-            const result = response.data.result;
-            setMaskedPhone(result.maskedPhone || '');
-            if (result.mockOtp) {
-                toast.info(`Dev mode OTP: ${result.mockOtp}`);
-            }
-            setTwoFactorStage('otp');
-            toast.success('OTP sent to your phone');
-        } catch (error) {
-            toast.error(error.response?.data?.message || 'Failed to send OTP');
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    const handleResendOtp = async () => {
-        setIsLoading(true);
-        try {
-            const response = await adminApi.sendTwoFactorOtp({ pendingToken, phone: otpPhone || undefined });
-            const result = response.data.result;
-            if (result.mockOtp) {
-                toast.info(`Dev mode OTP: ${result.mockOtp}`);
-            }
-            toast.success('OTP resent');
-        } catch (error) {
-            toast.error(error.response?.data?.message || 'Failed to resend OTP');
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    const handleVerifyOtp = async (e) => {
-        e.preventDefault();
-        if (!otpCode.trim()) {
-            toast.error('Please enter the OTP sent to your phone');
-            return;
-        }
-        setIsLoading(true);
-        try {
-            const response = await adminApi.verifyTwoFactorOtp({
-                pendingToken,
-                otp: otpCode.trim(),
-                phone: otpPhone || undefined,
-            });
-            finishLoginWithPayload(response.data.result);
-        } catch (error) {
-            toast.error(error.response?.data?.message || 'Invalid OTP');
-        } finally {
-            setIsLoading(false);
-        }
     };
 
     const handleSubmit = async (e) => {
@@ -170,32 +85,20 @@ const AdminAuth = () => {
 
             console.log('API Response:', response);
 
-            const result = response.data.result;
+            const { token, admin } = response.data.result;
 
-            if (isLogin && result.twoFactorRequired) {
-                setPendingToken(result.pendingToken);
-                if (result.phoneOnFile) {
-                    if (result.mockOtp) {
-                        toast.info(`Dev mode OTP: ${result.mockOtp}`);
-                    }
-                    setMaskedPhone(result.maskedPhone || '');
-                    setTwoFactorStage('otp');
-                    toast.success('OTP sent to your registered phone');
-                } else {
-                    setTwoFactorStage('collect-phone');
-                }
-                setIsLoading(false);
-                return;
-            }
+            const authData = {
+                ...admin,
+                token,
+                role: 'admin'
+            };
 
-            if (isLogin) {
-                finishLoginWithPayload(result);
-            } else {
-                const { token, admin } = result;
-                login({ ...admin, token, role: 'admin' });
-                toast.success('Administrator Account Created.');
-                navigate('/admin');
-            }
+            console.log('Login successful! Auth Data:', authData);
+
+            login(authData);
+
+            toast.success(isLogin ? 'Welcome back, Administrator.' : 'Administrator Account Created.');
+            navigate('/admin');
         } catch (error) {
             console.error('Login error:', error);
             console.error('Error response:', error.response?.data);
@@ -236,97 +139,15 @@ const AdminAuth = () => {
                                     className="text-5xl font-black text-brand-900 tracking-tight"
                                     layoutId="auth-title"
                                 >
-                                    {twoFactorStage ? 'Verify It\'s You' : (isLogin ? 'Login' : 'Sign Up')}
+                                    {isLogin ? 'Login' : 'Sign Up'}
                                 </motion.h1>
                                 <p className="text-gray-400 font-medium text-base">
-                                    {twoFactorStage === 'collect-phone'
-                                        ? 'First-time login — add a phone number to secure your account with OTP verification.'
-                                        : twoFactorStage === 'otp'
-                                            ? `Enter the code we sent to ${maskedPhone || 'your phone'}.`
-                                            : (isLogin
-                                                ? `Welcome to ${appName} Admin Platform`
-                                                : 'Start managing your platform today')}
+                                    {isLogin
+                                        ? `Welcome to ${appName} Admin Platform`
+                                        : 'Start managing your platform today'}
                                 </p>
                             </div>
 
-                            {twoFactorStage === 'collect-phone' && (
-                                <form onSubmit={handleSendPhoneForTwoFactor} className="space-y-5">
-                                    <div className="group relative">
-                                        <div className="absolute left-5 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-brand-600 transition-colors">
-                                            <Smartphone size={20} />
-                                        </div>
-                                        <input
-                                            type="tel"
-                                            required
-                                            value={otpPhone}
-                                            onChange={(e) => setOtpPhone(e.target.value)}
-                                            placeholder="10-digit mobile number"
-                                            className="w-full pl-14 pr-5 py-5 bg-[#f8f9ff] border-2 border-transparent rounded-[24px] text-sm font-bold text-gray-700 outline-none focus:bg-white focus:border-brand-100 focus:ring-8 focus:ring-brand-50/50 transition-all placeholder:text-gray-300"
-                                        />
-                                    </div>
-                                    <button
-                                        type="submit"
-                                        disabled={isLoading}
-                                        className="w-full bg-black text-primary-foreground rounded-[24px] py-5 text-base font-black shadow-2xl shadow-brand-200 hover:bg-brand-700 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-3"
-                                    >
-                                        <span>{isLoading ? 'Sending…' : 'Send OTP'}</span>
-                                        {!isLoading && <ArrowRight size={20} />}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={resetTwoFactor}
-                                        className="w-full text-center text-xs font-bold text-gray-400 hover:text-brand-600 transition-colors"
-                                    >
-                                        Back to login
-                                    </button>
-                                </form>
-                            )}
-
-                            {twoFactorStage === 'otp' && (
-                                <form onSubmit={handleVerifyOtp} className="space-y-5">
-                                    <div className="group relative">
-                                        <div className="absolute left-5 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-brand-600 transition-colors">
-                                            <ShieldCheck size={20} />
-                                        </div>
-                                        <input
-                                            type="text"
-                                            inputMode="numeric"
-                                            required
-                                            value={otpCode}
-                                            onChange={(e) => setOtpCode(e.target.value)}
-                                            placeholder="Enter OTP"
-                                            className="w-full pl-14 pr-5 py-5 bg-[#f8f9ff] border-2 border-transparent rounded-[24px] text-sm font-bold text-gray-700 outline-none focus:bg-white focus:border-brand-100 focus:ring-8 focus:ring-brand-50/50 transition-all placeholder:text-gray-300 tracking-[6px]"
-                                        />
-                                    </div>
-                                    <button
-                                        type="submit"
-                                        disabled={isLoading}
-                                        className="w-full bg-black text-primary-foreground rounded-[24px] py-5 text-base font-black shadow-2xl shadow-brand-200 hover:bg-brand-700 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-3"
-                                    >
-                                        <span>{isLoading ? 'Verifying…' : 'Verify & Login'}</span>
-                                        {!isLoading && <ArrowRight size={20} />}
-                                    </button>
-                                    <div className="flex items-center justify-between">
-                                        <button
-                                            type="button"
-                                            onClick={handleResendOtp}
-                                            disabled={isLoading}
-                                            className="text-xs font-bold text-gray-400 hover:text-brand-600 transition-colors"
-                                        >
-                                            Resend OTP
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={resetTwoFactor}
-                                            className="text-xs font-bold text-gray-400 hover:text-brand-600 transition-colors"
-                                        >
-                                            Back to login
-                                        </button>
-                                    </div>
-                                </form>
-                            )}
-
-                            {!twoFactorStage && (
                             <form onSubmit={handleSubmit} className="space-y-5">
                                 <AnimatePresence mode="popLayout">
                                     {!isLogin && (
@@ -411,7 +232,6 @@ const AdminAuth = () => {
                                     )}
                                 </button>
                             </form>
-                            )}
 
                         </motion.div>
                     </AnimatePresence>

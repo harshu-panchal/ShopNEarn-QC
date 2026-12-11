@@ -116,3 +116,16 @@ export function getProductMrp(product, variantSku = "") {
   const mrp = Number(product.price);
   return (!isNaN(mrp) && mrp > 0) ? mrp : 0;
 }
+
+/**
+ * The variant a card / detail view should open on: `preferred` if it can
+ * be bought, otherwise the first variant that has stock. When none do,
+ * `preferred` is kept so the product still reads as out of stock.
+ */
+export function pickInStockVariant(product, preferred) {
+  const variants = Array.isArray(product?.variants) ? product.variants : [];
+  const hasStock = (variant) =>
+    getAvailableStock(product, variant?.sku || variant?.name) > 0;
+  if (preferred && hasStock(preferred)) return preferred;
+  return variants.find(hasStock) || preferred || variants[0] || null;
+}

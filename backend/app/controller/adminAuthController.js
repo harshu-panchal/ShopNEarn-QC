@@ -11,12 +11,6 @@ import {
   resolveAdminAccess,
   sanitizeAdminForResponse,
 } from "../services/admin/adminRbacService.js";
-import {
-  issuePendingTwoFactorToken,
-  resolvePendingTwoFactorToken,
-  sendAdminTwoFactorOtp,
-  verifyAdminTwoFactorOtp,
-} from "../services/admin/adminTwoFactorService.js";
 
 const PUBLIC_ADMIN_SIGNUP_ENABLED = () =>
   process.env.ENABLE_PUBLIC_ADMIN_SIGNUP === "true";
@@ -161,64 +155,7 @@ export const loginAdmin = async (req, res) => {
     admin.lastLogin = new Date();
     await admin.save();
 
-    // Password verified — now require SMS OTP before issuing the real
-    // session token. Admins who already have a phone on file get the OTP
-    // sent immediately; first-time admins are asked to supply a phone
-    // number via /2fa/send before one can be sent.
-    const pendingToken = issuePendingTwoFactorToken(admin);
-    if (admin.phone) {
-      const sendResult = await sendAdminTwoFactorOtp({ admin, phone: admin.phone });
-      return handleResponse(res, 200, "OTP sent to your registered phone", {
-        twoFactorRequired: true,
-        phoneOnFile: true,
-        pendingToken,
-        ...sendResult,
-      });
-    }
-
-    return handleResponse(res, 200, "Phone verification required to finish login", {
-      twoFactorRequired: true,
-      phoneOnFile: false,
-      pendingToken,
-    });
-  } catch (error) {
-    return handleResponse(res, error.statusCode || 500, error.message);
-  }
-};
-
-/**
- * Step 2a (first-time 2FA setup only): admin supplies the phone number to
- * verify and receive their OTP on. Admins who already have a phone on
- * file get their OTP automatically in `loginAdmin` and don't call this.
- */
-export const sendAdminTwoFactorOtpController = async (req, res) => {
-  try {
-    const { pendingToken, phone } = req.body || {};
-    const admin = await resolvePendingTwoFactorToken(pendingToken);
-    // Resend case: admin already has a phone on file and the client
-    // only knows the masked version, so default to the stored one.
-    const targetPhone = phone || admin.phone;
-    const sendResult = await sendAdminTwoFactorOtp({ admin, phone: targetPhone });
-    return handleResponse(res, 200, "OTP sent", sendResult);
-  } catch (error) {
-    return handleResponse(res, error.statusCode || 500, error.message);
-  }
-};
-
-/**
- * Step 2b: admin submits the OTP. On success, issues the real admin
- * session JWT — same response shape as `loginAdmin` used to return
- * directly, so the frontend's existing login-success handling still
- * applies unchanged.
- */
-export const verifyAdminTwoFactorOtpController = async (req, res) => {
-  try {
-    const { pendingToken, phone, otp } = req.body || {};
-    const admin = await resolvePendingTwoFactorToken(pendingToken);
-    const verifiedPhone = phone || admin.phone;
-    const verifiedAdmin = await verifyAdminTwoFactorOtp({ admin, phone: verifiedPhone, otp });
-
-    const loginPayload = await buildLoginPayload(verifiedAdmin);
+    const loginPayload = await buildLoginPayload(admin);
     return handleResponse(res, 200, "Login successful", loginPayload);
   } catch (error) {
     return handleResponse(res, error.statusCode || 500, error.message);

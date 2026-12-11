@@ -28,6 +28,7 @@ import {
 } from "../services/productModerationService.js";
 import { buildSearchRegex } from "../utils/regex.js";
 import { syncMasterStockFromVariants } from "../utils/productStockUtils.js";
+import { sortByTotalStockDesc } from "../utils/productStockSort.js";
 import {
   resolveCatalogStockForProducts,
   resolveFranchiseCatalogScope,
@@ -419,14 +420,42 @@ export const getProducts = async (req, res) => {
       "stock-asc": { stock: 1, createdAt: -1 },
       "stock-desc": { stock: -1, createdAt: -1 },
     };
-    const sortQuery = sortMap[String(sort || "newest").toLowerCase()] || sortMap.newest;
+    const sortKey = String(sort || "newest").toLowerCase();
+    const sortQuery = sortMap[sortKey] || sortMap.newest;
+    const listFields =
+      "name slug description sku price salePrice discountPercent bv bvPercent stock brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants createdAt";
 
-    const fetchFn = async () => {
-      const [rawProducts, total] = await Promise.all([
+    // "in-stock": total variant stock, highest first (newest breaks ties).
+    // A DB sort can't do this: the stock a customer sees may come from the
+    // nearest franchise's ledger. So rank every match on that resolved
+    // stock first, then load only the requested page.
+    const fetchPageByStock = async () => {
+      const candidates = await Product.find(finalQuery)
+        .select("stock variants.stock variants.sku variants.name")
+        .sort({ createdAt: -1, _id: -1 })
+        .lean();
+      await resolveCatalogStockForProducts(candidates, {
+        lat,
+        lng,
+        pincode: req.query.pincode,
+      });
+      const pageIds = sortByTotalStockDesc(candidates)
+        .slice(skip, skip + limit)
+        .map((p) => p._id);
+      const docs = await Product.find({ _id: { $in: pageIds } })
+        .select(listFields)
+        .lean();
+      const docsById = new Map(docs.map((d) => [String(d._id), d]));
+      return [
+        pageIds.map((id) => docsById.get(String(id))).filter(Boolean),
+        candidates.length,
+      ];
+    };
+
+    const fetchPageBySortQuery = () =>
+      Promise.all([
         Product.find(finalQuery)
-          .select(
-            "name slug description sku price salePrice discountPercent bv bvPercent stock brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants createdAt",
-          )
+          .select(listFields)
           // No .populate() — names resolved via cache-backed entityNameCache
           .sort(sortQuery)
           .skip(skip)
@@ -434,6 +463,11 @@ export const getProducts = async (req, res) => {
           .lean(),
         Product.countDocuments(finalQuery),
       ]);
+
+    const fetchFn = async () => {
+      const [rawProducts, total] = await (sortKey === "in-stock"
+        ? fetchPageByStock()
+        : fetchPageBySortQuery());
 
       // Collect unique category IDs (headerId, categoryId, subcategoryId) and seller IDs
       const categoryIdSet = new Set();

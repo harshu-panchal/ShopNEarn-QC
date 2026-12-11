@@ -3,8 +3,6 @@ import {
     bootstrapAdmin,
     signupAdmin,
     loginAdmin,
-    sendAdminTwoFactorOtpController,
-    verifyAdminTwoFactorOtpController,
 } from "../controller/adminAuthController.js";
 import {
     getAdminProfile,
@@ -69,8 +67,6 @@ const smallAdminPayload = createContentLengthGuard(
 router.post("/bootstrap", adminBootstrapRateLimiter, smallAdminPayload, bootstrapAdmin);
 router.post("/signup", adminBootstrapRateLimiter, smallAdminPayload, signupAdmin);
 router.post("/login", authRouteRateLimiter, smallAdminPayload, loginAdmin);
-router.post("/2fa/send", authRouteRateLimiter, smallAdminPayload, sendAdminTwoFactorOtpController);
-router.post("/2fa/verify", authRouteRateLimiter, smallAdminPayload, verifyAdminTwoFactorOtpController);
 
 // Profile routes — any active admin
 router.get("/profile", ...adminAuthGuard, getAdminProfile);

@@ -92,13 +92,6 @@ const adminSchema = new mongoose.Schema(
     },
 
     lastLogin: Date,
-
-    // Set the first time this admin completes SMS OTP 2FA at login.
-    // `phone` doubles as the 2FA destination — see adminTwoFactorService.
-    twoFactorVerifiedAt: {
-      type: Date,
-      default: null,
-    },
   },
   { timestamps: true },
 );
